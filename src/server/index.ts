@@ -2,6 +2,7 @@ import crypto from 'node:crypto'
 import path from 'node:path'
 import express, { type NextFunction, type Request, type Response } from 'express'
 import { BriefingService } from './briefing.js'
+import { linkSectionHeadings } from './briefing-sections.js'
 import { runCodex } from './codex.js'
 import { createChatModel } from './chat-model.js'
 import { DiscussionService, discussionSource } from './discussion.js'
@@ -316,8 +317,30 @@ app.delete('/api/pulse/feedback/:id', (request, response) => {
 app.get('/api/briefings/:id', (request, response) => {
   const briefing = database.getBriefing(String(request.params.id))
   if (!briefing) return response.status(404).json({ error: 'Briefing not found' })
-  response.json({ ...briefingSummary(briefing), html: briefing.html, text: briefing.text })
+  // Relative section links keep the preview on whichever address Paper was opened at.
+  response.json({ ...briefingSummary(briefing), html: linkSectionHeadings(briefing, ''), text: briefing.text })
 })
+
+app.get('/api/briefings/:id/sections/:index', asyncRoute(async (request, response) => {
+  const briefing = database.getBriefing(String(request.params.id))
+  const index = Number(request.params.index)
+  const section = briefing && Number.isInteger(index) ? briefing.selection.news[index] : undefined
+  if (!briefing || !section) return response.status(404).json({ error: 'Briefing section not found' })
+  const load = async (ids: string[]) => (await Promise.all([...new Set(ids)].slice(0, 100).map(id => entriesSource.entry(id).catch(() => null))))
+    .filter((entry): entry is NonNullable<typeof entry> => Boolean(entry))
+    .map(entry => headlines.decorate(entry))
+  const [entries, background] = await Promise.all([load(section.entryIds), load(section.backgroundEntryIds || [])])
+  response.json({
+    briefing: briefingSummary(briefing),
+    index,
+    sectionCount: briefing.selection.news.length,
+    headline: section.headline,
+    summary: section.summary,
+    collectionId: section.collectionId || null,
+    entries,
+    background: background.filter(entry => !section.entryIds.includes(entry.id)),
+  })
+}))
 
 app.post('/api/briefings/:id/feedback', (request, response) => {
   const id = String(request.params.id)

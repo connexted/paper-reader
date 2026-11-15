@@ -85,6 +85,17 @@ export interface BriefingDetail extends BriefingSummary {
   text: string
 }
 
+export interface BriefingSectionDetail {
+  briefing: BriefingSummary
+  index: number
+  sectionCount: number
+  headline: string
+  summary: string
+  collectionId: string | null
+  entries: Entry[]
+  background: Entry[]
+}
+
 export interface TopicSource {
   id: string
   feedId: string

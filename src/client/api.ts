@@ -1,6 +1,6 @@
 import type { PulsePayload } from '../shared/pulse'
 import type { ConnectionsSettings, ConnectionsUpdate } from '../shared/connections'
-import type { ActivityRecord, ArticleReport, BriefingDetail, BriefingSummary, CoverageFeedback, Entry, EntryPage, FullArticle, MuteFilter, NavigationPayload, StreamRef, XThreadPost } from './types'
+import type { ActivityRecord, ArticleReport, BriefingDetail, BriefingSectionDetail, BriefingSummary, CoverageFeedback, Entry, EntryPage, FullArticle, MuteFilter, NavigationPayload, StreamRef, XThreadPost } from './types'
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, {
@@ -26,6 +26,7 @@ export const api = {
   navigation: () => request<NavigationPayload>('/api/navigation'),
   briefings: () => request<BriefingSummary[]>('/api/briefings'),
   briefing: (id: string) => request<BriefingDetail>(`/api/briefings/${encodeURIComponent(id)}`),
+  briefingSection: (id: string, index: number) => request<BriefingSectionDetail>(`/api/briefings/${encodeURIComponent(id)}/sections/${index}`),
   briefingFeedback: (id: string, feedback: 'useful' | 'too_broad' | 'missed') =>
     request<{ ok: boolean; feedback: string }>(`/api/briefings/${encodeURIComponent(id)}/feedback`, { method: 'POST', body: JSON.stringify({ feedback }) }),
   pulse: () => request<PulsePayload>('/api/pulse'),

@@ -110,6 +110,18 @@ describe('digest rendering', () => {
     expect(rendered.text).toContain('[Lopend verhaal: Orion launch]')
   })
 
+  it('links headings to their section page when the briefing id is known', () => {
+    const a = entry('a', 'A', 1)
+    const rendered = renderDigest({
+      category: 'Gaming', selection: { intro: '', items: [{ headline: 'One', summary: 'Sum', entryIds: ['a'] }, { headline: 'Two', summary: 'Sum', entryIds: ['a'] }] },
+      entries: new Map([[a.id, a]]), now: NOW, since: new Date(NOW.getTime() - 86_400_000), language: 'Dutch', timeZone: 'Europe/Amsterdam',
+      usedAi: true, publicUrl: 'http://paper.test', briefingId: 'd1',
+    })
+    expect(rendered.html).toContain('href="http://paper.test/?view=briefings&amp;briefing=d1&amp;section=1"')
+    expect(rendered.html).toContain('data-paper-section')
+    expect(rendered.text).toContain('Alle artikelen: http://paper.test/?view=briefings&briefing=d1&section=0')
+  })
+
   it('explains the fallback list in the chosen language', () => {
     expect(fallbackDigest([entry('a', 'A', 1)], 'English', 'disabled').intro).toMatch(/AI is off/)
     expect(fallbackDigest([entry('a', 'A', 1)], 'Dutch', 'failed').intro).toMatch(/niet gelukt/)

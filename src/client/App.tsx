@@ -22,7 +22,7 @@ import { articleEdgeState, swipeDirection, type GesturePoint } from './mobileGes
 import { initialReaderChromeScrollState, readerChromeCanAutoHide, updateReaderChromeScroll } from './readerChrome'
 import { authorLine, resistedPullDistance, shouldAutoMarkRead, shouldAutomaticallyFetchFullArticle, shouldFetchFullArticle, shouldReleaseToRefresh } from './reading'
 import { formatInstagramHtml, formatThreadsHtml, formatXPostHtml, formatYoutubeHtml } from './socialHtml'
-import type { ArticleReport, BriefingDetail, BriefingSummary, Entry, Feed, Folder, NavigationPayload, StreamRef, XThreadPost } from './types'
+import type { ArticleReport, BriefingDetail, BriefingSectionDetail, BriefingSummary, Entry, Feed, Folder, NavigationPayload, StreamRef, XThreadPost } from './types'
 
 type ReaderFont = 'literata' | 'source'
 type ReaderSize = 'small' | 'medium' | 'large'
@@ -40,6 +40,22 @@ function articleContent(entry: Entry): Partial<Entry> { return { contentHtml: en
 type PulseContext = { id: string; title: string; ids: string[] }
 function savedPulseContext(id?: string): PulseContext | null {
   try { const value = JSON.parse(sessionStorage.getItem(`paper-collection:${id}`) || 'null'); return value?.id === id && Array.isArray(value.ids) ? value : null } catch { return null }
+}
+
+interface BriefingRoute { id?: string; section?: number }
+
+function briefingLocation(view: ReaderLocation['view'], route: BriefingRoute): Partial<ReaderLocation> {
+  return view === 'briefings' ? { briefing: route.id, section: route.id ? route.section : undefined } : { briefing: undefined, section: undefined }
+}
+
+/** Article lists opened from a briefing section reuse the Pulse context as "briefing:<id>:<section>". */
+function briefingContextId(briefingId: string, section: number): string {
+  return `briefing:${briefingId}:${section}`
+}
+
+function briefingContextRoute(contextId: string): BriefingRoute | null {
+  const match = /^briefing:([^:]+):(\d+)$/.exec(contextId)
+  return match ? { id: match[1], section: Number(match[2]) } : null
 }
 
 const starredStream: StreamRef = { kind: 'starred', id: 'starred', title: 'Starred' }
@@ -92,6 +108,7 @@ interface SelectionContextState {
 export default function App() {
   const [initialLocation] = useState(() => readReaderLocation())
   const [view, setView] = useState(initialLocation.view)
+  const [briefingRoute, setBriefingRoute] = useState<BriefingRoute>(() => ({ id: initialLocation.briefing, section: initialLocation.section }))
   const [navigation, setNavigation] = useState<NavigationPayload | null>(null)
   const [stream, setStream] = useState<StreamRef>(initialLocation.stream)
   const [entries, setEntries] = useState<Entry[]>([])
@@ -204,8 +221,9 @@ export default function App() {
   const atStreamStart = selectedIndex === 0
   const previousArticleAvailable = pulseContext && selected ? pulseContext.ids.indexOf(selected.id) > 0 : selectedIndex > 0 || previousFolderAvailable
   const nextArticleAvailable = pulseContext && selected ? pulseContext.ids.indexOf(selected.id) < pulseContext.ids.length - 1 : (selectedIndex >= 0 && selectedIndex < entries.length - 1) || Boolean(continuation) || nextFolderAvailable
-  const previousArticleTitle = pulseContext ? 'Previous article in collection' : selectedIndex > 0 ? entries[selectedIndex - 1].title : 'Beginning'
-  const nextArticleTitle = pulseContext ? 'Next article in collection' : selectedIndex >= 0 && selectedIndex < entries.length - 1 ? entries[selectedIndex + 1].title : continuation ? 'Next article' : 'End'
+  const contextLabel = pulseContext && briefingContextRoute(pulseContext.id) ? 'section' : 'collection'
+  const previousArticleTitle = pulseContext ? `Previous article in ${contextLabel}` : selectedIndex > 0 ? entries[selectedIndex - 1].title : 'Beginning'
+  const nextArticleTitle = pulseContext ? `Next article in ${contextLabel}` : selectedIndex >= 0 && selectedIndex < entries.length - 1 ? entries[selectedIndex + 1].title : continuation ? 'Next article' : 'End'
   const starredView = !query && stream.kind === 'starred'
   const streamUnreadOnly = query ? searchUnread : unreadOnly && !starredView
   const unreadStreamTotal = !query && streamUnreadOnly ? streamUnreadCount(navigation, stream) : null
@@ -568,15 +586,16 @@ export default function App() {
   }, [continuation, loadMore])
 
   useEffect(() => {
-    const location: ReaderLocation = { view, stream, selectedId, unreadOnly, query, mobilePane, searchStream, searchUnread, after, before, library: libraryMode, collection: view === 'pulse' ? linkedCollection : pulseContext?.id }
+    const location: ReaderLocation = { view, stream, selectedId, unreadOnly, query, mobilePane, searchStream, searchUnread, after, before, library: libraryMode, collection: view === 'pulse' ? linkedCollection : pulseContext?.id, ...briefingLocation(view, briefingRoute) }
     history.replaceState(location, '', readerLocationUrl(location))
-  }, [mobilePane, query, selectedId, stream, unreadOnly, view, searchStream, searchUnread, after, before, libraryMode, pulseContext, linkedCollection])
+  }, [mobilePane, query, selectedId, stream, unreadOnly, view, searchStream, searchUnread, after, before, libraryMode, pulseContext, linkedCollection, briefingRoute])
 
   useEffect(() => {
     const onPopState = () => {
       const location = readReaderLocation()
       setView(location.view)
       setLinkedCollection(location.view === 'pulse' ? location.collection : undefined)
+      setBriefingRoute({ id: location.briefing, section: location.section })
       setLibraryMode(location.library || 'stream')
       setPulseContext(savedPulseContext(location.collection))
       setStream(location.stream)
@@ -629,9 +648,9 @@ export default function App() {
   }, [revealReaderChrome])
 
   const pushLocation = useCallback((next: Partial<ReaderLocation>) => {
-    const location: ReaderLocation = { view, stream, selectedId, unreadOnly, query, mobilePane, searchStream, searchUnread, after, before, library: libraryMode, collection: view === 'pulse' ? linkedCollection : pulseContext?.id, ...next }
+    const location: ReaderLocation = { view, stream, selectedId, unreadOnly, query, mobilePane, searchStream, searchUnread, after, before, library: libraryMode, collection: view === 'pulse' ? linkedCollection : pulseContext?.id, ...briefingLocation(view, briefingRoute), ...next }
     history.pushState(location, '', readerLocationUrl(location))
-  }, [mobilePane, query, selectedId, stream, unreadOnly, view, searchStream, searchUnread, after, before, libraryMode, pulseContext, linkedCollection])
+  }, [mobilePane, query, selectedId, stream, unreadOnly, view, searchStream, searchUnread, after, before, libraryMode, pulseContext, linkedCollection, briefingRoute])
 
   const openStream = useCallback((target: StreamRef) => {
     setLibraryMode('stream'); setPulseContext(null)
@@ -766,13 +785,17 @@ export default function App() {
     }
   }, [loadNavigation, notify, openStream, pushLocation])
 
-  const openBriefings = useCallback(() => {
-    pushLocation({ view: 'briefings', selectedId: '', query: '', mobilePane: 'stories' })
+  const openBriefingRoute = useCallback((route: BriefingRoute) => {
+    setPulseContext(null)
+    pushLocation({ view: 'briefings', selectedId: '', query: '', mobilePane: 'stories', collection: undefined, briefing: route.id, section: route.section })
+    setBriefingRoute(route)
     setView('briefings')
     setSelectedId('')
     setQuery('')
     setMobilePane('stories')
   }, [pushLocation])
+
+  const openBriefings = useCallback(() => openBriefingRoute({}), [openBriefingRoute])
 
   const openTopics = useCallback(() => {
     pushLocation({ view: 'pulse', selectedId: '', query: '', mobilePane: 'stories' })
@@ -804,7 +827,7 @@ export default function App() {
       const result = await api.entry(id)
       if (!result.entry) throw new Error('Paper could not find this article')
       const entry = result.entry
-      setLibraryMode('stream'); setPulseContext(context || null); setLinkedCollection(context?.id)
+      setLibraryMode('stream'); setPulseContext(context || null); setLinkedCollection(context && !briefingContextRoute(context.id) ? context.id : undefined)
       if (context) sessionStorage.setItem(`paper-collection:${context.id}`, JSON.stringify(context))
       setEntries(current => current.some(item => item.id === entry.id) ? current.map(item => item.id === entry.id ? entry : item) : [entry, ...current])
       pushLocation({ view: 'reader', stream: allStream, selectedId: entry.id, unreadOnly: false, query: '', mobilePane: 'article', library: 'stream', collection: context?.id })
@@ -821,6 +844,8 @@ export default function App() {
   }, [notify, pushLocation])
 
   const closeEntry = useCallback(() => {
+    const fromBriefing = pulseContext ? briefingContextRoute(pulseContext.id) : null
+    if (fromBriefing) { openBriefingRoute(fromBriefing); return }
     if (pulseContext) { openTopics(); return }
     const closingId = selectedId
     pushLocation({ selectedId: '', mobilePane: 'stories' })
@@ -830,7 +855,7 @@ export default function App() {
       listRef.current?.focus()
       if (window.matchMedia('(max-width: 1040px)').matches) storyRowRefs.current.get(closingId)?.scrollIntoView({ block: 'start' })
     })
-  }, [pushLocation, selectedId, pulseContext, openTopics])
+  }, [pushLocation, selectedId, pulseContext, openTopics, openBriefingRoute])
 
   const changeMobilePane = useCallback((pane: MobilePane) => {
     pushLocation({ mobilePane: pane })
@@ -1468,7 +1493,7 @@ export default function App() {
           actionError={actionError?.id === selected.id ? actionError.message : ''}
           onRetryAction={() => { if (actionError?.id === selected.id) void setEntryState(selected, actionError.operation) }}
           fullTextError={fullTextError?.id === selected.id ? fullTextError.message : ''}
-          backLabel={pulseContext ? 'Back to collection' : 'Back to stories'}
+          backLabel={pulseContext ? briefingContextRoute(pulseContext.id) ? 'Back to briefing section' : 'Back to collection' : 'Back to stories'}
           readwiseBusy={readwiseBusy}
           readwiseConfigured={status.readwiseConfigured}
           online={online}
@@ -1503,7 +1528,7 @@ export default function App() {
           onSelectionContext={setSelectionContext}
         /> : <ReaderEmpty onCommand={() => setOverlays({ ...closedOverlays, command: true })} />}
       </main></> : view === 'briefings'
-        ? <BriefingLibrary onBack={openSources} />
+        ? <BriefingLibrary route={briefingRoute} onRoute={(route, replace) => replace ? setBriefingRoute(route) : openBriefingRoute(route)} onBack={openSources} onOpenEntry={(id, context) => void openTopicEntry(id, context)} />
         : <TopicsLibrary initialCollection={linkedCollection} feedIcons={feedIcons} refreshKey={topicsRefreshKey} onBack={openSources} onOpenEntry={(id, context) => void openTopicEntry(id, context)} onMarkRead={markTopicRead} notify={notify} />}
 
       <nav className="mobile-tabs" aria-label="Mobile navigation">
@@ -1826,9 +1851,17 @@ function SelectionContextMenu({ state, onClose, onCreate, onDiscuss, kirbyConfig
   </div>
 }
 
-function BriefingLibrary({ onBack }: { onBack: () => void }) {
+type EntryListContext = { id: string; title: string; ids: string[] }
+
+function BriefingLibrary({ route, onRoute, onBack, onOpenEntry }: {
+  route: BriefingRoute
+  onRoute: (route: BriefingRoute, replace?: boolean) => void
+  onBack: () => void
+  onOpenEntry: (id: string, context: EntryListContext) => void
+}) {
   const [briefings, setBriefings] = useState<BriefingSummary[]>([])
-  const [selectedId, setSelectedId] = useState('')
+  const selectedId = route.id || ''
+  const setSelectedId = (id: string) => onRoute(id ? { id } : {})
   const [detail, setDetail] = useState<BriefingDetail | null>(null)
   const [loading, setLoading] = useState(true)
   const [feedbackPending, setFeedbackPending] = useState(false)
@@ -1842,18 +1875,18 @@ function BriefingLibrary({ onBack }: { onBack: () => void }) {
     api.briefings().then(items => {
       if (cancelled) return
       setBriefings(items)
-      if (!window.matchMedia('(max-width: 1040px)').matches) setSelectedId(items[0]?.id || '')
+      if (!selectedId && !window.matchMedia('(max-width: 1040px)').matches && items[0]) onRoute({ id: items[0].id }, true)
     }).catch(reason => { if (!cancelled) setError(reason.message) }).finally(() => { if (!cancelled) setLoading(false) })
     return () => { cancelled = true }
   }, [retry])
 
   useEffect(() => {
-    if (!selectedId) return setDetail(null)
+    if (!selectedId || route.section !== undefined) return setDetail(null)
     let cancelled = false
     setDetail(null); setDetailLoading(true); setError('')
     api.briefing(selectedId).then(item => { if (!cancelled) setDetail(item) }).catch(reason => { if (!cancelled) setError(reason.message) }).finally(() => { if (!cancelled) setDetailLoading(false) })
     return () => { cancelled = true }
-  }, [selectedId, retry])
+  }, [selectedId, route.section, retry])
 
   const sendFeedback = async (feedback: 'useful' | 'too_broad' | 'missed') => {
     if (!detail || feedbackPending) return
@@ -1881,12 +1914,58 @@ function BriefingLibrary({ onBack }: { onBack: () => void }) {
       </button>)}
     </div>
     <div className="briefing-preview">
-      {detailLoading ? <p role="status">Loading briefing...</p> : detail ? <>
+      {selectedId && route.section !== undefined ? <BriefingSection briefingId={selectedId} index={route.section} onBack={() => onRoute({ id: selectedId })} onSection={section => onRoute({ id: selectedId, section })} onOpenEntry={onOpenEntry} />
+      : detailLoading ? <p role="status">Loading briefing...</p> : detail ? <>
         <div className="briefing-preview-bar"><button className="briefing-back icon-button" onClick={() => setSelectedId('')} aria-label="Back to briefings"><Icon name="back" /></button><div className="briefing-preview-title"><strong>{briefingTitle(detail.subject)}</strong><span>{detail.entryCount} represented {detail.entryCount === 1 ? 'entry' : 'entries'} · {briefingStatus(detail)}</span></div><div className="briefing-feedback" aria-label="Briefing feedback"><span>Was this useful?</span><button className={detail.feedback === 'useful' ? 'active' : ''} disabled={feedbackPending} onClick={() => sendFeedback('useful')}>Yes</button><button className={detail.feedback === 'too_broad' ? 'active' : ''} disabled={feedbackPending} onClick={() => sendFeedback('too_broad')}>Too much</button><button className={detail.feedback === 'missed' ? 'active' : ''} disabled={feedbackPending} onClick={() => sendFeedback('missed')}>Missed</button></div></div>
-        <iframe title={detail.subject} srcDoc={detail.html} sandbox="allow-forms allow-popups allow-popups-to-escape-sandbox" />
+        <iframe title={detail.subject} srcDoc={detail.html} sandbox="allow-forms allow-popups allow-popups-to-escape-sandbox allow-top-navigation-by-user-activation" />
       </> : <div className="briefing-empty"><h2>Select a briefing</h2><p>Its email layout will appear here.</p></div>}
     </div>
   </section>
+}
+
+function BriefingSection({ briefingId, index, onBack, onSection, onOpenEntry }: {
+  briefingId: string
+  index: number
+  onBack: () => void
+  onSection: (index: number) => void
+  onOpenEntry: (id: string, context: EntryListContext) => void
+}) {
+  const [detail, setDetail] = useState<BriefingSectionDetail | null>(null)
+  const [error, setError] = useState('')
+  useEffect(() => {
+    let cancelled = false
+    setDetail(null); setError('')
+    api.briefingSection(briefingId, index).then(item => { if (!cancelled) setDetail(item) }).catch(reason => { if (!cancelled) setError(reason.message) })
+    return () => { cancelled = true }
+  }, [briefingId, index])
+
+  const bar = (title: string, subtitle: string) => <div className="briefing-preview-bar">
+    <button className="icon-button" onClick={onBack} aria-label="Back to briefing"><Icon name="back" /></button>
+    <div className="briefing-preview-title"><strong>{title}</strong><span>{subtitle}</span></div>
+    {detail && detail.sectionCount > 1 && <div className="briefing-section-nav">
+      <button disabled={index <= 0} onClick={() => onSection(index - 1)}>Previous</button>
+      <button disabled={index >= detail.sectionCount - 1} onClick={() => onSection(index + 1)}>Next</button>
+    </div>}
+  </div>
+  if (error) return <>{bar('Briefing section', '')}<div className="briefing-empty" role="alert"><h2>Section unavailable</h2><p>{error}</p></div></>
+  if (!detail) return <>{bar('Briefing section', '')}<p role="status">Loading articles...</p></>
+
+  const all = [...detail.entries, ...detail.background]
+  const context = { id: briefingContextId(briefingId, index), title: detail.headline, ids: all.map(entry => entry.id) }
+  const rows = (entries: Entry[]) => entries.map(entry => <StoryRow key={entry.id} entry={entry} active={false} onOpen={() => onOpenEntry(entry.id, context)} onContext={() => undefined} />)
+  return <>
+    {bar(briefingTitle(detail.briefing.subject), `Section ${index + 1} of ${detail.sectionCount}`)}
+    <div className="briefing-section">
+      <header>
+        <h1>{detail.headline}</h1>
+        {detail.summary && <p>{detail.summary}</p>}
+        {detail.collectionId && <a href={`/?view=pulse&collection=${encodeURIComponent(detail.collectionId)}`}>Follow this story in Pulse</a>}
+      </header>
+      <h2>{detail.entries.length} {detail.entries.length === 1 ? 'article' : 'articles'}</h2>
+      {detail.entries.length ? rows(detail.entries) : <p className="briefing-section-missing">These articles are no longer available.</p>}
+      {detail.background.length > 0 && <><h2>Background</h2>{rows(detail.background)}</>}
+    </div>
+  </>
 }
 
 function briefingTitle(subject: string): string {

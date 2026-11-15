@@ -15,6 +15,9 @@ export interface ReaderLocation {
   searchUnread?: boolean
   after?: string
   before?: string
+  /** Briefing open in the briefings view, and optionally one of its sections. */
+  briefing?: string
+  section?: number
 }
 
 export const defaultReaderLocation: ReaderLocation = {
@@ -40,6 +43,8 @@ export function readReaderLocation(search = window.location.search): ReaderLocat
     ...(params.has('searchUnread') ? { searchUnread: params.get('searchUnread') === '1' } : {}),
     ...(params.has('after') ? { after: params.get('after')! } : {}),
     ...(params.has('before') ? { before: params.get('before')! } : {}),
+    ...(params.get('briefing') ? { briefing: params.get('briefing')! } : {}),
+    ...(/^\d+$/.test(params.get('section') || '') && params.get('briefing') ? { section: Number(params.get('section')) } : {}),
     view: validView(params.get('view')),
     stream: { kind, id, title },
     selectedId,
@@ -66,6 +71,10 @@ export function readerLocationUrl(location: ReaderLocation): string {
     if (location.searchUnread) params.set('searchUnread', '1')
     if (location.after) params.set('after', location.after)
     if (location.before) params.set('before', location.before)
+  }
+  if (location.view === 'briefings' && location.briefing) {
+    params.set('briefing', location.briefing)
+    if (location.section !== undefined) params.set('section', String(location.section))
   }
   if (location.mobilePane !== 'sources') params.set('pane', location.mobilePane)
   const query = params.toString()

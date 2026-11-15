@@ -6,6 +6,7 @@ import type { Config } from './config.js'
 import type { PaperDatabase, BriefingRecord } from './db.js'
 import type { EntrySource } from './repository.js'
 import { renderBriefing } from './email.js'
+import { briefingSectionUrl } from './briefing-sections.js'
 import { checkBriefingSources } from './briefing-sources.js'
 import { runOpenCode } from './opencode.js'
 import type { ReaderService } from './reader.js'
@@ -189,7 +190,8 @@ export class BriefingService {
     const token = crypto.randomBytes(32).toString('base64url')
     const tokenHash = crypto.createHash('sha256').update(token).digest('hex')
     const confirmUrl = `${this.config.publicUrl}/briefings/${id}/confirm?token=${encodeURIComponent(token)}`
-    const rendered = renderBriefing({ kind, cutoff, selection, entries: entryMap, confirmUrl, timeZone: this.config.timeZone })
+    const rendered = renderBriefing({ kind, cutoff, selection, entries: entryMap, confirmUrl, timeZone: this.config.timeZone,
+      sectionUrl: index => briefingSectionUrl(this.config.publicUrl, id, index) })
     const entries = selectionEntries(selection)
     const record: BriefingRecord = {
       id,
@@ -238,6 +240,7 @@ export class BriefingService {
       selection: record.selection,
       entries,
       confirmUrl,
+      sectionUrl: index => briefingSectionUrl(this.config.publicUrl, id, index),
     })
   }
 

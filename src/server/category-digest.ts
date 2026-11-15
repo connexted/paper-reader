@@ -8,6 +8,7 @@ import type { Config } from './config.js'
 import type { BriefingRecord, PaperDatabase } from './db.js'
 import { runOpenCode } from './opencode.js'
 import type { EntrySource } from './repository.js'
+import { briefingSectionUrl, sectionHeadingLink } from './briefing-sections.js'
 import { emailText, escapeHtml, plainText } from './text.js'
 import type { BriefingSelection, Entry, Folder, StreamRef } from './types.js'
 
@@ -131,12 +132,13 @@ export class CategoryDigestService {
       selection = fallbackDigest(articles, language, 'disabled', storyOf)
     }
 
+    const id = crypto.randomUUID()
     const rendered = renderDigest({
       category: folder.title, selection, entries: entryMap, now, since, language, timeZone: this.config.timeZone, usedAi,
-      stories, publicUrl: this.config.publicUrl,
+      stories, publicUrl: this.config.publicUrl, briefingId: id,
     })
     const record: BriefingRecord = {
-      id: crypto.randomUUID(),
+      id,
       kind: 'digest',
       windowStart: since.toISOString(),
       cutoff: now.toISOString(),
@@ -321,6 +323,8 @@ interface RenderInput {
   usedAi: boolean
   stories?: Map<string, DigestStory>
   publicUrl?: string
+  /** Stored briefing id; links each heading to its section page in Paper. */
+  briefingId?: string
 }
 
 export function renderDigest(input: RenderInput): { subject: string; html: string; text: string } {
@@ -355,7 +359,9 @@ export function renderDigest(input: RenderInput): { subject: string; html: strin
       : ''
     return `<section style="padding:18px 0;border-top:${index ? '1px solid #e4ddd0' : '0'}">
       ${storyHtml}
-      <h2 style="font-size:${index ? '19px' : '24px'};line-height:1.25;margin:0 0 8px">${escapeHtml(item.headline)}</h2>
+      <h2 style="font-size:${index ? '19px' : '24px'};line-height:1.25;margin:0 0 8px">${input.briefingId
+        ? sectionHeadingLink(escapeHtml(item.headline), briefingSectionUrl(input.publicUrl || '', input.briefingId, index))
+        : escapeHtml(item.headline)}</h2>
       ${item.summary ? `<p style="font-size:16px;line-height:1.55;margin:0 0 8px">${escapeHtml(item.summary)}</p>` : ''}
       ${links ? `<p style="font-size:13px;color:#6b6257;margin:0">${sourcesLabel}: ${links}</p>` : ''}
       ${story?.earlier.length ? `<p style="font-size:13px;color:#6b6257;margin:6px 0 0">${earlierLabel}: ${story.earlier.slice(0, 2).map(item =>
@@ -377,10 +383,11 @@ export function renderDigest(input: RenderInput): { subject: string; html: strin
   const text = [
     subject,
     input.selection.intro,
-    ...input.selection.items.map(item => {
+    ...input.selection.items.map((item, index) => {
       const urls = item.entryIds.map(id => input.entries.get(id)?.url).filter(Boolean).join('\n')
       const story = storyOf(item)
-      return `${story ? `[${storyLabel}: ${story.title}]\n` : ''}${item.headline}\n${item.summary}${urls ? `\n${urls}` : ''}`
+      const section = input.briefingId ? `\n${dutch ? 'Alle artikelen' : 'All articles'}: ${briefingSectionUrl(input.publicUrl || '', input.briefingId, index)}` : ''
+      return `${story ? `[${storyLabel}: ${story.title}]\n` : ''}${item.headline}\n${item.summary}${section}${urls ? `\n${urls}` : ''}`
     }),
     footer,
   ].filter(Boolean).join('\n\n')

@@ -23,6 +23,14 @@ describe('reader URL state', () => {
     expect(readReaderLocation('?view=briefings').view).toBe('briefings')
   })
 
+  it('keeps the open briefing and section in the URL', () => {
+    const location = readReaderLocation('?view=briefings&briefing=b1&section=2')
+    expect(location).toMatchObject({ view: 'briefings', briefing: 'b1', section: 2 })
+    expect(readerLocationUrl(location)).toBe('/?view=briefings&briefing=b1&section=2')
+    expect(readReaderLocation('?view=briefings&section=2').section).toBeUndefined()
+    expect(readReaderLocation('?view=briefings&briefing=b1&section=x').section).toBeUndefined()
+  })
+
   it('keeps Pulse in the URL and accepts old Topics links', () => {
     expect(readReaderLocation('?view=pulse').view).toBe('pulse')
     expect(readReaderLocation('?view=topics').view).toBe('pulse')

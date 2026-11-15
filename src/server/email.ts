@@ -1,5 +1,6 @@
 import type { BriefingSelection, Entry } from './types.js'
 import { emailText, escapeHtml, plainText } from './text.js'
+import { displayedSectionOrder, sectionHeadingLink } from './briefing-sections.js'
 
 interface RenderInput {
   kind: 'morning' | 'evening'
@@ -8,6 +9,8 @@ interface RenderInput {
   entries: Map<string, Entry>
   confirmUrl: string
   timeZone?: string
+  /** Link for a section heading, by index into selection.news. */
+  sectionUrl?: (index: number) => string
 }
 
 export function renderBriefing(input: RenderInput): { subject: string; html: string; text: string } {
@@ -23,8 +26,10 @@ export function renderBriefing(input: RenderInput): { subject: string; html: str
     month: 'long',
   }).format(input.cutoff)
 
-  const orderedNews = [...input.selection.news].sort((a, b) => Number(b.role === 'lead') - Number(a.role === 'lead'))
-  const newsHtml = orderedNews.map((topic, index) => {
+  const order = displayedSectionOrder(input.kind, input.selection)
+  const newsHtml = order.map((sectionIndex, index) => {
+    const topic = input.selection.news[sectionIndex]
+    const headline = escapeHtml(emailText(topic.headline))
     const sources = topic.entryIds.map(id => input.entries.get(id)).filter((entry): entry is Entry => Boolean(entry))
     const background = (topic.backgroundEntryIds || []).map(id => input.entries.get(id)).filter((entry): entry is Entry => Boolean(entry))
     const collectionUrl = topic.collectionId ? new URL(`/?view=pulse&collection=${encodeURIComponent(topic.collectionId)}`, input.confirmUrl).href : ''
@@ -34,7 +39,7 @@ export function renderBriefing(input: RenderInput): { subject: string; html: str
     return `
       <section style="margin:0 0 ${lead ? '46px' : '34px'}">
         ${lead ? '<p style="font-size:11px;font-weight:800;letter-spacing:.15em;text-transform:uppercase;margin:0 0 10px;color:#77766f">Lead story</p>' : ''}
-        <h2 class="${lead ? 'paper-lead-title' : 'paper-brief-title'}" style="font-size:${lead ? '32px' : '23px'};line-height:${lead ? '1.08' : '1.2'};letter-spacing:-0.025em;margin:0 0 12px;color:#171714">${escapeHtml(emailText(topic.headline))}</h2>
+        <h2 class="${lead ? 'paper-lead-title' : 'paper-brief-title'}" style="font-size:${lead ? '32px' : '23px'};line-height:${lead ? '1.08' : '1.2'};letter-spacing:-0.025em;margin:0 0 12px;color:#171714">${input.sectionUrl ? sectionHeadingLink(headline, input.sectionUrl(sectionIndex)) : headline}</h2>
         ${image ? `<img src="${escapeHtml(image)}" alt="" width="680" style="display:block;width:100%;height:auto;max-height:440px;object-fit:cover;border-radius:12px;margin:18px 0 18px;background:#e7e5df">` : ''}
         <p style="font-size:${lead ? '18px' : '16px'};line-height:1.58;margin:0 0 18px;color:#4d4c47">${escapeHtml(emailText(topic.summary))}</p>
         <div style="border-left:2px solid #deddd7;padding-left:15px">
@@ -113,8 +118,10 @@ export function renderBriefing(input: RenderInput): { subject: string; html: str
 
   const textParts = [`Paper ${input.kind} briefing`, date]
   if (input.selection.intro) textParts.push('', emailText(input.selection.intro))
-  for (const topic of orderedNews) {
+  for (const sectionIndex of order) {
+    const topic = input.selection.news[sectionIndex]
     textParts.push('', emailText(topic.headline), emailText(topic.summary))
+    if (input.sectionUrl) textParts.push(`All articles: ${input.sectionUrl(sectionIndex)}`)
     if (topic.collectionId) textParts.push(`Follow this story in Pulse: ${new URL(`/?view=pulse&collection=${encodeURIComponent(topic.collectionId)}`, input.confirmUrl).href}`)
     for (const id of [...topic.entryIds, ...(topic.backgroundEntryIds || [])]) {
       const entry = input.entries.get(id)
