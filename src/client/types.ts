@@ -91,6 +91,9 @@ export interface BriefingSectionDetail {
   sectionCount: number
   headline: string
   summary: string
+  /** Picked for the reader from their profile ("For you"). */
+  forYou?: boolean
+  reason?: string
   collectionId: string | null
   entries: Entry[]
   background: Entry[]

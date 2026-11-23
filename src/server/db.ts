@@ -1169,6 +1169,17 @@ export class PaperDatabase {
     this.db.prepare(`INSERT INTO sync_state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`).run(key, value)
   }
 
+  /** Titles of articles in a folder the reader opened or starred since a time (ms), newest first. */
+  readTitlesInFolder(folderId: string, sinceMs: number, limit = 60): Array<{ id: string; title: string; source: string; starred: boolean }> {
+    const rows = this.db.prepare(`
+      SELECT e.id, e.title, e.feed_title, e.starred FROM entries e
+      JOIN feed_folders ff ON ff.feed_id = e.feed_id
+      WHERE ff.folder_id = ? AND (e.read = 1 OR e.starred = 1)
+        AND (CASE WHEN e.timestamp < 1000000000000 THEN e.timestamp * 1000 ELSE e.timestamp END) > ?
+      ORDER BY e.starred DESC, e.timestamp DESC LIMIT ?`).all(folderId, sinceMs, limit) as Array<{ id: string; title: string; feed_title: string; starred: number }>
+    return rows.map(row => ({ id: row.id, title: row.title, source: row.feed_title, starred: row.starred === 1 }))
+  }
+
   getSyncValue(key: string): string {
     const row = this.db.prepare('SELECT value FROM sync_state WHERE key = ?').get(key) as { value?: string } | undefined
     return row?.value || ''

@@ -9,6 +9,7 @@ import type { BriefingRecord, PaperDatabase } from './db.js'
 import { runOpenCode } from './opencode.js'
 import type { EntrySource } from './repository.js'
 import { briefingSectionUrl, sectionHeadingLink } from './briefing-sections.js'
+import { readProfile } from './reader-profile.js'
 import { emailText, escapeHtml, plainText } from './text.js'
 import type { BriefingSelection, Entry, Folder, StreamRef } from './types.js'
 
@@ -18,6 +19,10 @@ export interface DigestItem {
   entryIds: string[]
   /** Pulse collection this item continues, if any. */
   storyId?: string
+  /** Picked for the reader from their profile ("For you" section). */
+  forYou?: boolean
+  /** Why it fits the reader; only for forYou items. */
+  reason?: string
 }
 
 /** A Pulse collection ("developing story") touched by today's articles. */
@@ -43,12 +48,46 @@ export interface DigestOptions {
   now?: Date
   /** Store the cutoff so the next digest continues from here. Default true. */
   advance?: boolean
+  /** Reader profile (see reader-profile.ts) used for a "For you" section. */
+  profile?: string
 }
 
 export type DigestModel = (instruction: string, input: unknown, schema: Record<string, unknown>) => Promise<unknown>
 
 const MAX_ARTICLES = 120
 const MAX_ITEMS = 12
+const MAX_FOR_YOU = 4
+const READ_SIGNAL_DAYS = 30
+
+const ITEM_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['headline', 'summary', 'entryIds', 'storyId'],
+  properties: {
+    headline: { type: 'string' },
+    summary: { type: 'string' },
+    entryIds: { type: 'array', items: { type: 'string' } },
+    storyId: { type: 'string' },
+  },
+}
+
+const PERSONAL_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['intro', 'forYou', 'items'],
+  properties: {
+    intro: { type: 'string' },
+    forYou: {
+      type: 'array',
+      items: {
+        ...ITEM_SCHEMA,
+        required: [...ITEM_SCHEMA.required, 'reason'],
+        properties: { ...ITEM_SCHEMA.properties, reason: { type: 'string' } },
+      },
+    },
+    items: { type: 'array', items: ITEM_SCHEMA },
+  },
+}
 
 const DIGEST_SCHEMA = {
   type: 'object',
@@ -111,16 +150,20 @@ export class CategoryDigestService {
 
     const entryMap = new Map(articles.map(entry => [entry.id, entry]))
     const { stories, storyOf } = this.storiesFor(articles, since)
+    const profile = options.profile ? readProfile(this.db, options.profile) : null
+    if (options.profile && !profile) console.warn(`Reader profile "${options.profile}" not found; digest without For you section`)
+    const recentlyRead = profile ? this.recentlyRead(folder.id, now, entryMap) : []
     let selection: DigestSelection
     let usedAi = false
     if (this.model && this.aiEnabled()) {
       try {
-        const raw = await this.model(digestInstruction(folder.title, language, since, now, this.config.timeZone), {
+        const raw = await this.model(digestInstruction(folder.title, language, since, now, this.config.timeZone) + (profile ? personalInstruction() : ''), {
           category: folder.title,
           language,
           articles: articles.map(entry => ({ ...compact(entry, articles.length > 60 ? 600 : 1500), storyId: storyOf.get(entry.id) || '' })),
           stories: [...stories.values()],
-        }, DIGEST_SCHEMA)
+          ...(profile ? { readerProfile: profile.text, recentlyRead } : {}),
+        }, profile ? PERSONAL_SCHEMA : DIGEST_SCHEMA)
         selection = validateDigest(raw, entryMap, storyOf)
         usedAi = selection.items.length > 0
         if (!usedAi) selection = fallbackDigest(articles, language, 'empty', storyOf)
@@ -157,6 +200,18 @@ export class CategoryDigestService {
     this.db.createBriefing(record, cited.map(id => ({ id, section: 'digest' })))
     advance()
     return record
+  }
+
+  /** Articles in the folder the reader opened or starred recently, as a taste signal. */
+  private recentlyRead(folderId: string, now: Date, current: Map<string, Entry>): Array<{ title: string; source: string; starred: boolean }> {
+    try {
+      return this.db.readTitlesInFolder(folderId, now.getTime() - READ_SIGNAL_DAYS * 86_400_000, 80)
+        .filter(row => !current.has(row.id))
+        .slice(0, 60)
+        .map(({ title, source, starred }) => ({ title, source, starred }))
+    } catch {
+      return []
+    }
   }
 
   /** Pulse collections that today's articles belong to, with earlier context. */
@@ -243,6 +298,14 @@ function digestInstruction(category: string, language: string, since: Date, now:
     (timeZone ? ` The reader's time zone is ${timeZone}.` : '')
 }
 
+function personalInstruction(): string {
+  return ' The input also has readerProfile, a description of the reader\'s taste written from their own play history, and recentlyRead, titles of articles from this folder they opened (starred ones count more) in the last 30 days. ' +
+    `Pick up to ${MAX_FOR_YOU} items for forYou: news among the supplied articles that this reader in particular will care about, judged by the profile (its rules for news selection come first) and the reading signal. ` +
+    'Prefer concrete news about games, series, studios and genres the profile names; a broadly important story belongs in items, not in forYou, unless it fits the profile. Return an empty forYou when nothing fits; never pad it. ' +
+    'Each forYou item has the same fields as an item plus reason: one short sentence, addressed to the reader as "je", saying why it fits them (for example a game they play or a genre they favour). Do not claim playtime or facts that are not in the profile. ' +
+    'An article used in forYou must not appear again in items. Return JSON only with intro, forYou and items.'
+}
+
 function compact(entry: Entry, max: number) {
   return {
     id: entry.id,
@@ -256,7 +319,7 @@ function compact(entry: Entry, max: number) {
 
 export function validateDigest(raw: unknown, entries: Map<string, Entry>, storyOf: Map<string, string> = new Map()): DigestSelection {
   const record = isRecord(raw) ? raw : {}
-  const items = (Array.isArray(record.items) ? record.items : [])
+  const clean = (list: unknown) => (Array.isArray(list) ? list : [])
     .map(item => {
       const value = isRecord(item) ? item : {}
       const entryIds = [...new Set(Array.isArray(value.entryIds) ? value.entryIds.filter((id): id is string => typeof id === 'string') : [])]
@@ -264,11 +327,17 @@ export function validateDigest(raw: unknown, entries: Map<string, Entry>, storyO
       const headline = emailText(String(value.headline || ''))
       const summary = emailText(String(value.summary || ''))
       const storyId = pickStory(typeof value.storyId === 'string' ? value.storyId : '', entryIds, storyOf)
-      return { headline, summary, entryIds, ...(storyId ? { storyId } : {}) }
+      const reason = emailText(String(value.reason || ''))
+      return { headline, summary, entryIds, ...(storyId ? { storyId } : {}), ...(reason ? { reason } : {}) }
     })
     .filter(item => item.headline && item.entryIds.length)
+  const forYou = clean(record.forYou).slice(0, MAX_FOR_YOU).map(item => ({ ...item, forYou: true }))
+  const used = new Set(forYou.flatMap(item => item.entryIds))
+  const items = clean(record.items)
+    .map(({ reason: _reason, ...item }) => ({ ...item, entryIds: item.entryIds.filter(id => !used.has(id)) }))
+    .filter(item => item.entryIds.length)
     .slice(0, MAX_ITEMS)
-  return { intro: emailText(String(record.intro || '')), items }
+  return { intro: emailText(String(record.intro || '')), items: [...forYou, ...items] }
 }
 
 /** Keep the model's story only when a cited article belongs to it; otherwise use the cited articles' story. */
@@ -304,8 +373,9 @@ export function fallbackDigest(articles: Entry[], language: string, reason: 'dis
 function toBriefingSelection(selection: DigestSelection): BriefingSelection {
   return {
     intro: selection.intro,
-    news: selection.items.map(({ storyId, ...item }, index) => ({
-      ...item, ...(storyId ? { collectionId: storyId } : {}), role: index === 0 ? 'lead' : 'brief', imageEntryId: '',
+    news: selection.items.map(({ storyId, forYou, reason, ...item }, index) => ({
+      ...item, ...(storyId ? { collectionId: storyId } : {}), ...(forYou ? { forYou: true, ...(reason ? { reason } : {}) } : {}),
+      role: index === 0 ? 'lead' : 'brief', imageEntryId: '',
     })),
     worthNoticing: [],
     social: [],
@@ -350,18 +420,30 @@ export function renderDigest(input: RenderInput): { subject: string; html: strin
   }
   const storyUrl = (story: DigestStory) => `${input.publicUrl || ''}/?view=pulse&collection=${encodeURIComponent(story.id)}`
 
+  const forYouLabel = dutch ? 'Voor jou' : 'For you'
+  const restLabel = dutch ? `Verder in ${input.category}` : `More in ${input.category}`
+  const hasForYou = input.selection.items.some(item => item.forYou)
+  const groupLabel = (text: string) => `<p style="font:800 12px/1.3 system-ui,sans-serif;letter-spacing:.12em;text-transform:uppercase;color:#7a4b16;margin:22px 0 0">${escapeHtml(text)}</p>`
   const itemsHtml = input.selection.items.map((item, index) => {
+    const previous = input.selection.items[index - 1]
+    const group = hasForYou && index === 0 ? groupLabel(item.forYou ? forYouLabel : restLabel)
+      : hasForYou && previous?.forYou && !item.forYou ? groupLabel(restLabel) : ''
+    const firstInGroup = Boolean(group)
     const sources = item.entryIds.map(id => input.entries.get(id)).filter((entry): entry is Entry => Boolean(entry))
     const links = sources.map(entry => `<a href="${escapeHtml(entry.url)}" style="color:#7a4b16">${escapeHtml(entry.feedTitle || entry.title)}</a>`).join(' · ')
     const story = storyOf(item)
     const storyHtml = story
       ? `<p style="font:700 12px/1.3 system-ui,sans-serif;letter-spacing:.06em;text-transform:uppercase;color:#7a4b16;margin:0 0 6px">${storyLabel} · <a href="${escapeHtml(storyUrl(story))}" style="color:#7a4b16">${escapeHtml(story.title)}</a></p>`
       : ''
-    return `<section style="padding:18px 0;border-top:${index ? '1px solid #e4ddd0' : '0'}">
+    const reasonHtml = item.forYou && item.reason
+      ? `<p style="font:italic 14px/1.45 Georgia,serif;color:#7a4b16;margin:0 0 6px">${escapeHtml(item.reason)}</p>`
+      : ''
+    return `${group}<section style="padding:${firstInGroup ? '10px' : '18px'} 0 18px;border-top:${index && !firstInGroup ? '1px solid #e4ddd0' : '0'}">
       ${storyHtml}
       <h2 style="font-size:${index ? '19px' : '24px'};line-height:1.25;margin:0 0 8px">${input.briefingId
         ? sectionHeadingLink(escapeHtml(item.headline), briefingSectionUrl(input.publicUrl || '', input.briefingId, index))
         : escapeHtml(item.headline)}</h2>
+      ${reasonHtml}
       ${item.summary ? `<p style="font-size:16px;line-height:1.55;margin:0 0 8px">${escapeHtml(item.summary)}</p>` : ''}
       ${links ? `<p style="font-size:13px;color:#6b6257;margin:0">${sourcesLabel}: ${links}</p>` : ''}
       ${story?.earlier.length ? `<p style="font-size:13px;color:#6b6257;margin:6px 0 0">${earlierLabel}: ${story.earlier.slice(0, 2).map(item =>
@@ -383,11 +465,15 @@ export function renderDigest(input: RenderInput): { subject: string; html: strin
   const text = [
     subject,
     input.selection.intro,
-    ...input.selection.items.map((item, index) => {
+    ...input.selection.items.flatMap((item, index) => {
+      const previous = input.selection.items[index - 1]
+      const group = hasForYou && index === 0 ? (item.forYou ? forYouLabel : restLabel).toUpperCase()
+        : hasForYou && previous?.forYou && !item.forYou ? restLabel.toUpperCase() : ''
       const urls = item.entryIds.map(id => input.entries.get(id)?.url).filter(Boolean).join('\n')
       const story = storyOf(item)
       const section = input.briefingId ? `\n${dutch ? 'Alle artikelen' : 'All articles'}: ${briefingSectionUrl(input.publicUrl || '', input.briefingId, index)}` : ''
-      return `${story ? `[${storyLabel}: ${story.title}]\n` : ''}${item.headline}\n${item.summary}${section}${urls ? `\n${urls}` : ''}`
+      const reason = item.forYou && item.reason ? `\n${item.reason}` : ''
+      return [group, `${story ? `[${storyLabel}: ${story.title}]\n` : ''}${item.headline}${reason}\n${item.summary}${section}${urls ? `\n${urls}` : ''}`]
     }),
     footer,
   ].filter(Boolean).join('\n\n')

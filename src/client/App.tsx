@@ -1957,7 +1957,9 @@ function BriefingSection({ briefingId, index, onBack, onSection, onOpenEntry }: 
     {bar(briefingTitle(detail.briefing.subject), `Section ${index + 1} of ${detail.sectionCount}`)}
     <div className="briefing-section">
       <header>
+        {detail.forYou && <span className="briefing-section-for-you">For you</span>}
         <h1>{detail.headline}</h1>
+        {detail.forYou && detail.reason && <p className="briefing-section-reason">{detail.reason}</p>}
         {detail.summary && <p>{detail.summary}</p>}
         {detail.collectionId && <a href={`/?view=pulse&collection=${encodeURIComponent(detail.collectionId)}`}>Follow this story in Pulse</a>}
       </header>

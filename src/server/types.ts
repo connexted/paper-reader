@@ -71,6 +71,9 @@ export interface BriefingSelection {
     entryIds: string[]
     role?: 'lead' | 'brief'
     imageEntryId?: string
+    /** Digest item picked from the reader profile ("For you"). */
+    forYou?: boolean
+    reason?: string
   }>
   worthNoticing: Array<{
     entryId: string

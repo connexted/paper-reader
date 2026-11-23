@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { CategoryDigestService, digestWindowStart, fallbackDigest, findFolder, renderDigest, validateDigest } from '../src/server/category-digest.js'
 import type { Config } from '../src/server/config.js'
+import { saveProfile } from '../src/server/reader-profile.js'
 import { PaperDatabase } from '../src/server/db.js'
 import type { EntrySource } from '../src/server/repository.js'
 import type { Entry, Folder, StreamRef } from '../src/server/types.js'
@@ -238,5 +239,85 @@ describe('category digest service', () => {
     const service = new CategoryDigestService(config(true), db, source([entry('old', 'Stale', 30)]), async () => ({}))
     expect(await service.generate('Gaming', { now: NOW })).toBeNull()
     expect(db.listBriefings()).toHaveLength(0)
+  })
+})
+
+describe('for you section', () => {
+  const profileText = '# Smaakprofiel\n\nHoudt van fabrieksbouwers zoals Factorio en Satisfactory.'
+
+  it('puts profile picks first and keeps their articles out of the other items', () => {
+    const entries = new Map([entry('a', 'Factorio update', 1), entry('b', 'Big console news', 2)].map(item => [item.id, item]))
+    const selection = validateDigest({
+      intro: 'Dag.',
+      forYou: [{ headline: 'Factorio 2.1', summary: 'Patch.', entryIds: ['a', 'zzz'], storyId: '', reason: 'Je speelt Factorio.' }],
+      items: [{ headline: 'Console', summary: 'Nieuws.', entryIds: ['b', 'a'], storyId: '' }, { headline: 'Dubbel', summary: 'x', entryIds: ['a'], storyId: '' }],
+    }, entries)
+    expect(selection.items).toEqual([
+      { headline: 'Factorio 2.1', summary: 'Patch.', entryIds: ['a'], reason: 'Je speelt Factorio.', forYou: true },
+      { headline: 'Console', summary: 'Nieuws.', entryIds: ['b'] },
+    ])
+  })
+
+  it('renders the group labels and reason without adding headings, so section links stay aligned', () => {
+    const entries = new Map([entry('a', 'Factorio update', 1), entry('b', 'Big console news', 2)].map(item => [item.id, item]))
+    const selection = {
+      intro: '',
+      items: [
+        { headline: 'Factorio 2.1', summary: 'Patch.', entryIds: ['a'], forYou: true, reason: 'Je speelt Factorio.' },
+        { headline: 'Console', summary: 'Nieuws.', entryIds: ['b'] },
+      ],
+    }
+    const rendered = renderDigest({ category: 'Gaming', selection, entries, now: NOW, since: NOW, language: 'Dutch', usedAi: true, briefingId: 'd1' })
+    expect(rendered.html).toContain('Voor jou')
+    expect(rendered.html).toContain('Verder in Gaming')
+    expect(rendered.html).toContain('Je speelt Factorio.')
+    expect(rendered.html.match(/<h2\b/g)).toHaveLength(2)
+    expect(rendered.html).toContain('section=1')
+    expect(rendered.text).toMatch(/VOOR JOU\n\nFactorio 2\.1\nJe speelt Factorio\./)
+  })
+
+  it('shows no group labels when nothing was picked for the reader', () => {
+    const entries = new Map([entry('b', 'Big console news', 2)].map(item => [item.id, item]))
+    const rendered = renderDigest({ category: 'Gaming', selection: { intro: '', items: [{ headline: 'Console', summary: 'x', entryIds: ['b'] }] }, entries, now: NOW, since: NOW, language: 'Dutch', usedAi: true })
+    expect(rendered.html).not.toContain('Voor jou')
+    expect(rendered.html).not.toContain('Verder in')
+  })
+
+  it('gives the model the stored profile and recently read titles, and stores the picks', async () => {
+    const db = database()
+    const readOld = { ...entry('r1', 'Satisfactory 1.2 review', 100), read: true, feedId: 'feed/1' }
+    const fresh = [entry('a', 'Factorio update', 2), entry('b', 'Big console news', 3)]
+    db.replaceNavigation({ unread: 0, starred: 0, folders: [{ ...folders[0], feeds: [{ id: 'feed/1', title: 'Game Site', url: 'https://games.example/feed', siteUrl: '', iconUrl: '', unread: 0 } as never] }], uncategorized: [] })
+    db.upsertEntries([readOld, ...fresh])
+    saveProfile(db, 'games', profileText, NOW)
+    let input: { readerProfile?: string; recentlyRead?: Array<{ title: string }> } | null = null
+    let schema: { required?: string[] } | null = null
+    const service = new CategoryDigestService(config(true), db, source(fresh), async (_instruction, value, usedSchema) => {
+      input = value as typeof input
+      schema = usedSchema as typeof schema
+      return {
+        intro: '',
+        forYou: [{ headline: 'Factorio 2.1', summary: 'Patch.', entryIds: ['a'], storyId: '', reason: 'Je speelt Factorio.' }],
+        items: [{ headline: 'Console', summary: 'Nieuws.', entryIds: ['b'], storyId: '' }],
+      }
+    })
+    const record = await service.generate('Gaming', { now: NOW, profile: 'games' })
+    expect(schema!.required).toContain('forYou')
+    expect(input!.readerProfile).toBe(profileText)
+    expect(input!.recentlyRead!.map(item => item.title)).toEqual(['Satisfactory 1.2 review'])
+    expect(record!.selection.news[0]).toMatchObject({ headline: 'Factorio 2.1', forYou: true, reason: 'Je speelt Factorio.' })
+    expect(record!.html).toContain('Voor jou')
+  })
+
+  it('works as a normal digest when the profile is missing', async () => {
+    const db = database()
+    let schema: { required?: string[] } | null = null
+    const service = new CategoryDigestService(config(true), db, source([entry('a', 'Factorio update', 2)]), async (_instruction, _value, usedSchema) => {
+      schema = usedSchema as typeof schema
+      return { intro: '', items: [{ headline: 'Factorio', summary: 'x', entryIds: ['a'], storyId: '' }] }
+    })
+    const record = await service.generate('Gaming', { now: NOW, profile: 'games' })
+    expect(schema!.required).not.toContain('forYou')
+    expect(record!.html).not.toContain('Voor jou')
   })
 })

@@ -13,6 +13,7 @@ import { PaperDatabase } from './db.js'
 import { FreshRssClient } from './freshrss.js'
 import { KirbyPublisher } from './kirby.js'
 import { PaperRepository, switchingEntrySource } from './repository.js'
+import { profileTokenMatches, readProfile, saveProfile } from './reader-profile.js'
 import { requireSameOrigin } from './request-origin.js'
 import { previewFeed } from './feed-repair.js'
 import { ReaderService } from './reader.js'
@@ -314,6 +315,26 @@ app.delete('/api/pulse/feedback/:id', (request, response) => {
   response.json({ ok: true })
 })
 
+app.get('/api/reader-profiles/:name', (request, response) => {
+  const profile = readProfile(database, String(request.params.name))
+  if (!profile) return response.status(404).json({ error: 'Profile not found' })
+  response.json(profile)
+})
+
+// Written by an outside agent (Hermes) with PAPER_PROFILE_TOKEN; plain text or JSON {text}.
+app.put('/api/reader-profiles/:name', express.text({ type: ['text/plain', 'text/markdown'], limit: '64kb' }), (request, response) => {
+  if (!profileTokenMatches(request.header('authorization'), config.profileToken)) {
+    return response.status(config.profileToken ? 401 : 403).json({ error: config.profileToken ? 'Invalid token' : 'Profile updates are disabled' })
+  }
+  const text = typeof request.body === 'string' ? request.body : typeof request.body?.text === 'string' ? request.body.text : ''
+  try {
+    const profile = saveProfile(database, String(request.params.name), text)
+    response.json({ name: profile.name, updatedAt: profile.updatedAt, chars: profile.text.length })
+  } catch (error) {
+    response.status(400).json({ error: error instanceof Error ? error.message : 'Invalid profile' })
+  }
+})
+
 app.get('/api/briefings/:id', (request, response) => {
   const briefing = database.getBriefing(String(request.params.id))
   if (!briefing) return response.status(404).json({ error: 'Briefing not found' })
@@ -336,6 +357,8 @@ app.get('/api/briefings/:id/sections/:index', asyncRoute(async (request, respons
     sectionCount: briefing.selection.news.length,
     headline: section.headline,
     summary: section.summary,
+    forYou: Boolean(section.forYou),
+    reason: section.reason || '',
     collectionId: section.collectionId || null,
     entries,
     background: background.filter(entry => !section.entryIds.includes(entry.id)),

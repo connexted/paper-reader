@@ -74,6 +74,8 @@ export function loadConfig() {
       token: value('KIRBY_PUBLISH_TOKEN'),
     },
     internalSecret: required('PAPER_INTERNAL_SECRET'),
+    /** Bearer token that lets an outside agent update reader profiles. Empty disables writes. */
+    profileToken: value('PAPER_PROFILE_TOKEN'),
     ai: { discussionEnabled: true, briefingsEnabled: true },
     collections: {
       enabled: value('PAPER_COLLECTIONS_ENABLED', 'true') === 'true',

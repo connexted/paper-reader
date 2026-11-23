@@ -1,6 +1,7 @@
-// Usage: node dist-server/digest-cli.js <Folder> [--hours 24] [--max-hours 48] [--language Dutch] [--test]
+// Usage: node dist-server/digest-cli.js <Folder> [--hours 24] [--max-hours 48] [--language Dutch] [--profile games] [--test]
 // Each run continues where the previous digest for the folder ended. --test
-// builds a digest without moving that starting point.
+// builds a digest without moving that starting point. --profile adds a "For
+// you" section based on a stored reader profile (PUT /api/reader-profiles/:name).
 import { CategoryDigestService } from './category-digest.js'
 import { loadConfig } from './config.js'
 import { ConnectionSettings } from './connections.js'
@@ -16,7 +17,7 @@ const option = (name: string) => {
 const flags = new Set(['--test'])
 const category = args.find((value, index) => !value.startsWith('--') && !(args[index - 1]?.startsWith('--') && !flags.has(args[index - 1])))
 if (!category) {
-  console.error('Usage: digest-cli <Folder> [--hours 24] [--max-hours 48] [--language Dutch] [--test]')
+  console.error('Usage: digest-cli <Folder> [--hours 24] [--max-hours 48] [--language Dutch] [--profile games] [--test]')
   process.exit(2)
 }
 
@@ -30,6 +31,7 @@ const result = await service.generate(category, {
   hours: Number(option('hours')) || 24,
   maxHours: Number(option('max-hours')) || 48,
   language: option('language'),
+  profile: option('profile'),
   advance: !args.includes('--test'),
 })
 console.log(JSON.stringify(result
