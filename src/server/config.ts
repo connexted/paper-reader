@@ -27,6 +27,14 @@ function minuteList(name: string, fallback: number[]): number[] {
   return minutes.length ? [...new Set(minutes)].sort((left, right) => left - right) : fallback
 }
 
+function optionalHour(name: string): number | null {
+  const raw = value(name)
+  if (!raw) return null
+  const hour = Number(raw)
+  if (!Number.isInteger(hour) || hour < 0 || hour > 23) throw new Error(`${name} must be an hour from 0 to 23`)
+  return hour
+}
+
 function feedOrigins(): string[] {
   return value('PAPER_TRUSTED_FEED_ORIGINS').split(',').filter(part => part.trim()).map(part => {
     const url = new URL(part.trim())
@@ -80,6 +88,7 @@ export function loadConfig() {
     collections: {
       enabled: value('PAPER_COLLECTIONS_ENABLED', 'true') === 'true',
       model: value('PAPER_COLLECTION_MODEL', value('CODEX_SHORTLIST_MODEL', 'gpt-5.6-luna')),
+      dailyHour: optionalHour('PAPER_COLLECTION_HOUR'),
     },
     headlines: {
       enabled: value('PAPER_CLEAR_HEADLINES', 'true') === 'true',

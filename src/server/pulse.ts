@@ -8,6 +8,8 @@ import { decodeHtmlText, plainText } from './text.js'
 const DAY = 86_400_000
 const BATCH_SIZE = 120
 const CONTEXT_SIZE = 80
+const DAILY_ATTEMPTS = 3
+const DAILY_WINDOW_HOURS = 2
 export type PulseModel = (prompt: string, input: unknown, schema: Record<string, unknown>) => Promise<unknown>
 export interface PulseGroup { id: string; headline: string; scope: string; entryIds: string[]; developments?: Record<string, string> }
 
@@ -255,10 +257,13 @@ export class PulseService {
   private timer?: ReturnType<typeof setInterval>
   private failed = false
   private retryAfter = 0
+  private attempts = { day: '', count: 0 }
   private listeners = new Set<() => void>()
 
   constructor(private readonly db: PaperDatabase, private readonly model: PulseModel, private enabled = true,
-    private readonly now: () => number = Date.now, private readonly reviewModel: PulseModel = model) { this.model = shortPulseReferences(model) }
+    private readonly now: () => number = Date.now, private readonly reviewModel: PulseModel = model,
+    /** Local hour for one grouping run a day. Null groups new articles as they arrive. */
+    private readonly dailyHour: number | null = null) { this.model = shortPulseReferences(model) }
 
   setEnabled(enabled: boolean) {
     if (enabled === this.enabled) return
@@ -269,9 +274,9 @@ export class PulseService {
 
   start() {
     if (!this.enabled || this.timer) return
-    this.timer = setInterval(() => { void this.refresh() }, 5 * 60_000)
+    this.timer = setInterval(() => { void this.tick() }, 5 * 60_000)
     this.timer.unref()
-    void this.refresh()
+    void this.tick()
   }
   stop() { if (this.timer) clearInterval(this.timer); this.timer = undefined }
   onUpdated(listener: () => void) { this.listeners.add(listener); return () => { this.listeners.delete(listener) } }
@@ -309,6 +314,23 @@ export class PulseService {
     return result
   }
   removeFeedback(id: string) { const removed = this.db.deleteCoverageFeedback(id); if (removed) this.notify(); return removed }
+
+  /** Called by the timer and after each sync. Groups at once, or once a day when an hour is set. */
+  async tick(): Promise<void> {
+    if (this.dailyHour === null) return this.refresh()
+    const now = new Date(this.now())
+    const hour = now.getHours()
+    if (!this.enabled || this.running || now.getTime() < this.retryAfter) return
+    if (hour < this.dailyHour || hour >= this.dailyHour + DAILY_WINDOW_HOURS) return
+    const day = `${now.getFullYear()}-${now.getMonth() + 1}-${now.getDate()}`
+    if (this.db.getSyncValue('pulse_daily_run') === day) return
+    if (this.attempts.day !== day) this.attempts = { day, count: 0 }
+    if (this.attempts.count >= DAILY_ATTEMPTS) return
+    this.attempts.count += 1
+    this.failed = false
+    await this.refresh()
+    if (!this.failed && this.enabled) this.db.setSyncValue('pulse_daily_run', day)
+  }
 
   refresh(): Promise<void> {
     if (this.running) return this.running

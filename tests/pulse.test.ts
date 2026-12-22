@@ -303,4 +303,43 @@ describe('Pulse membership quality', () => {
     expect(groups[0].sources.map(source => source.id)).toEqual(['3'])
     expect(groups[0].backgroundSources?.map(source => source.id).sort()).toEqual(['1', '2'])
   })
+
+  it('groups once a day in the set hour, retries at most twice, and leaves other hours alone', async () => {
+    const at = (hour: number, minute = 0, day = 5) => new Date(2026, 0, day, hour, minute).getTime()
+    now = at(4, 55)
+    const model = vi.fn().mockResolvedValue({ groups: [] })
+    const daily = () => new RealPulseService(db, model, true, () => now, acceptReview, 5)
+    let service = daily()
+    const arrive = (id: string) => db.upsertEntries([article(id)])
+    arrive('1')
+    await service.tick()
+    expect(model).not.toHaveBeenCalled()
+    now = at(5)
+    await service.tick()
+    expect(model).toHaveBeenCalledOnce()
+    now = at(5, 30); arrive('2')
+    await service.tick()
+    service = daily() // A restart does not repeat the run of today.
+    await service.tick()
+    now = at(12); await service.tick()
+    expect(model).toHaveBeenCalledOnce()
+
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    model.mockRejectedValue(new Error('offline'))
+    for (let minute = 0; minute < 120; minute += 5) { now = at(5, 0, 6) + minute * 60_000; await service.tick() }
+    expect(model).toHaveBeenCalledTimes(4)
+    warn.mockRestore()
+
+    model.mockResolvedValue({ groups: [] })
+    now = at(5, 0, 7); await service.tick()
+    expect(model).toHaveBeenCalledTimes(5)
+  })
+
+  it('keeps grouping as articles arrive when no hour is set', async () => {
+    const model = vi.fn().mockResolvedValue({ groups: [] })
+    const service = new PulseService(db, model, true, () => now)
+    db.upsertEntries([article('1')]); await service.tick()
+    db.upsertEntries([article('2')]); await service.tick()
+    expect(model).toHaveBeenCalledTimes(2)
+  })
 })

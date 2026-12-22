@@ -56,7 +56,8 @@ const entriesSource = switchingEntrySource(() => localReadsActive, repository, f
 const pulse = new PulseService(database, (prompt, input, schema) => config.codex.enabled
   ? runCodex(config.codex, config.collections.model, prompt, input, schema, 'medium')
   : runOpenCode(config.openCode, `openai/${config.collections.model}`, prompt, input),
-  config.collections.enabled && (config.codex.enabled || config.openCode.enabled))
+  config.collections.enabled && (config.codex.enabled || config.openCode.enabled),
+  Date.now, undefined, config.collections.dailyHour)
 const topics = new TopicService(database, entriesSource, () => pulse.list().collections)
 const briefings = new BriefingService(config, database, entriesSource, reader, topics)
 const app = express()
@@ -66,7 +67,7 @@ logMemory('services ready')
 synchronizer.onSyncCompleted(() => {
   localReadsActive = config.sync.localReads && database.getSyncValue('backfill_complete') === 'true'
   void headlines.run()
-  void pulse.refresh()
+  void pulse.tick()
   topics.invalidate()
   void topics.refresh().catch(error => console.error('Coverage index refresh failed', error))
 })
